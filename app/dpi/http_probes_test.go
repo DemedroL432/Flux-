@@ -1,6 +1,9 @@
 package dpi
 
 import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -61,3 +64,33 @@ func TestShortProbeErr(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// TestRunProbeTargetsMinBytes проверяет отлов неполного ответа (симуляция обрыва на 16 КБ).
+func TestRunProbeTargetsMinBytes(t *testing.T) {
+	shortSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(bytes.Repeat([]byte("a"), 1024))
+	}))
+	defer shortSrv.Close()
+
+	fullSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(bytes.Repeat([]byte("b"), 32*1024))
+	}))
+	defer fullSrv.Close()
+
+	summary := RunProbeTargets([]ProbeTarget{
+		{Service: "Short", URL: shortSrv.URL, MinBytes: 24 * 1024},
+		{Service: "Full", URL: fullSrv.URL, MinBytes: 24 * 1024},
+	}, 3*time.Second)
+
+	if summary.Total != 2 || summary.OK != 1 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+	if summary.Results[0].OK {
+		t.Fatalf("expected short probe to fail, got OK: %+v", summary.Results[0])
+	}
+	if !summary.Results[1].OK {
+		t.Fatalf("expected full probe to pass, got: %+v", summary.Results[1])
+	}
+}

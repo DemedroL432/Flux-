@@ -55,6 +55,39 @@ func TestInjectCustomDpiHostlist(t *testing.T) {
 	}
 }
 
+// TestInjectCustomDpiHostlistSkipsIpsetAndUDP проверяет, что секции с --ipset и --filter-udp не получают --hostlist.
+func TestInjectCustomDpiHostlistSkipsIpsetAndUDP(t *testing.T) {
+	preset := `--filter-tcp=443
+--hostlist=lists/discord.txt
+--lua-desync=fake
+--new
+--filter-tcp=443
+--ipset=lists/ipset-discord.txt
+--lua-desync=multisplit
+--new
+--filter-udp=443
+--hostlist=lists/discord.txt
+--lua-desync=fake
+`
+	out := InjectCustomDpiHostlist(preset)
+	if n := strings.Count(out, "--hostlist="+CustomDpiListRel); n != 1 {
+		t.Fatalf("expected exactly 1 injection (TCP hostlist section only), got %d:\n%s", n, out)
+	}
+	parts := strings.Split(out, "--new")
+	if len(parts) != 3 {
+		t.Fatalf("unexpected section count %d", len(parts))
+	}
+	if !strings.Contains(parts[0], CustomDpiListRel) {
+		t.Fatalf("TCP hostlist section missing custom-dpi:\n%s", parts[0])
+	}
+	if strings.Contains(parts[1], CustomDpiListRel) {
+		t.Fatalf("ipset section must not get custom-dpi:\n%s", parts[1])
+	}
+	if strings.Contains(parts[2], CustomDpiListRel) {
+		t.Fatalf("UDP section must not get custom-dpi:\n%s", parts[2])
+	}
+}
+
 // TestInjectCustomDpiHostlistIdempotent проверяет отсутствие дубликатов при повторном вызове.
 func TestInjectCustomDpiHostlistIdempotent(t *testing.T) {
 	preset := "--filter-tcp=443\n--hostlist=lists/a.txt\n--lua-desync=fake\n"

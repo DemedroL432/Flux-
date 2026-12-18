@@ -2,6 +2,9 @@ package dpi
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,8 +13,9 @@ import (
 
 // ProbeTarget — эндпоинт проверки и человеческое имя сервиса.
 type ProbeTarget struct {
-	Service string
-	URL     string
+	Service  string
+	URL      string
+	MinBytes int64
 }
 
 // ProbeResult — итог проверки одного эндпоинта.
@@ -31,7 +35,7 @@ type ProbeResult struct {
 func DefaultProbeTargets() []ProbeTarget {
 	return []ProbeTarget{
 		{Service: "YouTube", URL: "https://www.youtube.com/generate_204"},
-		{Service: "Discord", URL: "https://discord.com/api/v9/gateway"},
+		{Service: "Discord", URL: "https://discord.com/app", MinBytes: 24 * 1024},
 		{Service: "Discord Gateway", URL: "https://gateway.discord.gg/"},
 		{Service: "Twitch", URL: "https://www.twitch.tv/"},
 		{Service: "Instagram", URL: "https://www.instagram.com/"},
@@ -140,11 +144,10 @@ func runOneProbe(client *http.Client, target ProbeTarget, perURL time.Duration) 
 
 	start := time.Now()
 	resp, err := client.Do(req)
-	elapsed := time.Since(start)
-	res.Latency = elapsed
-	res.LatencyMs = elapsed.Milliseconds()
-
 	if err != nil {
+		elapsed := time.Since(start)
+		res.Latency = elapsed
+		res.LatencyMs = elapsed.Milliseconds()
 		res.Err = shortProbeErr(err)
 		res.Status = "нет ответа"
 		return res
@@ -153,13 +156,36 @@ func runOneProbe(client *http.Client, target ProbeTarget, perURL time.Duration) 
 
 	// 2xx/3xx/4xx означают, что до сервиса достучались (4xx — уже его ответ).
 	// 5xx и обрыв на TLS считаем провалом: признак вмешательства в канал.
-	if resp.StatusCode < 500 {
-		res.OK = true
-		res.Status = resp.Status
-	} else {
+	if resp.StatusCode >= 500 {
+		elapsed := time.Since(start)
+		res.Latency = elapsed
+		res.LatencyMs = elapsed.Milliseconds()
 		res.Status = resp.Status
 		res.Err = "сервер ответил ошибкой"
+		return res
 	}
+
+	// Вычитываем тело ответа (до 64 КБ), чтобы отловить ТСПУ-блокировку после 16 КБ.
+	n, readErr := io.CopyN(io.Discard, resp.Body, 64*1024)
+	elapsed := time.Since(start)
+	res.Latency = elapsed
+	res.LatencyMs = elapsed.Milliseconds()
+
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		res.OK = false
+		res.Status = "обрыв тела"
+		res.Err = shortProbeErr(readErr)
+		return res
+	}
+	if target.MinBytes > 0 && n < target.MinBytes {
+		res.OK = false
+		res.Status = "неполный ответ"
+		res.Err = fmt.Sprintf("получено %d из %d байт", n, target.MinBytes)
+		return res
+	}
+
+	res.OK = true
+	res.Status = resp.Status
 	return res
 }
 

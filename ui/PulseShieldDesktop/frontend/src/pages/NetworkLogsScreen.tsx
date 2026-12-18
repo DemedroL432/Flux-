@@ -202,7 +202,7 @@ export function NetworkLogsScreen() {
         </div>
 
         <span className="fx-mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-          Flux v{appVersion || "0.7.8"}
+          Flux v{appVersion || "0.7.9"}
         </span>
       </div>
 
@@ -603,7 +603,7 @@ export function NetworkLogsScreen() {
                 <div className="fx-sec-title">ОБНОВЛЕНИЯ ПРИЛОЖЕНИЯ</div>
                 <div className="fx-sec-desc">
                   Установлена версия{" "}
-                  <span className="fx-mono">v{appVersion || "0.7.8"}</span>
+                  <span className="fx-mono">v{appVersion || "0.7.9"}</span>
                 </div>
               </div>
 

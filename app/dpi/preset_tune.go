@@ -60,9 +60,9 @@ func DefaultGeneratedTuningCandidates() []GeneratedTuningCandidate {
 			ID:    "faketls-auto-badseq",
 			Label: "Fake TLS Auto: badseq + Multidisorder (pos=1,midsld)",
 			Build: func() []byte {
-				h := PulseShieldGeneratedHeader("faketls-auto-badseq", "Fake TLS Auto: 0x00 blob, badseq, dupsid + Multidisorder pos=1,midsld")
+				h := PulseShieldGeneratedHeader("faketls-auto-badseq", "Fake TLS Auto: tls_google blob, badseq, dupsid + Multidisorder pos=1,midsld")
 				core := TrimLeadingPresetComments(rawGamingNew)
-				desync := "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=11:tcp_ack=-66000:tls_mod=rnd,dupsid,sni=www.google.com:payload=tls_client_hello\n--lua-desync=multidisorder:pos=1,midsld:payload=tls_client_hello"
+				desync := "--lua-desync=fake:blob=tls_google:repeats=11:tcp_ack=-66000:tls_mod=rnd,dupsid,sni=www.google.com:payload=tls_client_hello\n--lua-desync=multidisorder:pos=1,midsld:payload=tls_client_hello"
 				core = ReplaceDiscordDesync(core, desync)
 				return append([]byte(h), core...)
 			},

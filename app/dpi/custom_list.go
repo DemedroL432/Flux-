@@ -216,11 +216,11 @@ func SetCustomDpiEntries(entries []string) error {
 }
 
 // InjectCustomDpiHostlist добавляет строку --hostlist=lists/custom-dpi.txt к каждой
-// секции пресета, где есть desync-действие и уже есть таргетинг по спискам.
+// TCP-секции пресета, где есть desync-действие и уже есть таргетинг по hostlist.
 //
-// Секции winws2 разделены строкой "--new". Строку вставляем в конец секции,
-// чтобы она не разрывала другие аргументы. Если секции с таргетингом нет,
-// но есть desync, — пресет не трогаем: иначе обход начнёт бить по всему трафику.
+// Секции с --ipset=/--ipset-ip= или --filter-udp= не трогаем: в winws2 фильтры
+// внутри секции объединяются по логическому И, поэтому добавление --hostlist
+// сломало бы обход по IP-сетам и UDP.
 func InjectCustomDpiHostlist(content string) string {
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	hostArg := "--hostlist=" + CustomDpiListRel
@@ -241,7 +241,9 @@ func InjectCustomDpiHostlist(content string) string {
 
 	var out []string
 	for _, sec := range sections {
-		hasTargeting := false
+		hasHostTargeting := false
+		hasIpset := false
+		isUDP := false
 		hasDesync := false
 		alreadyHas := false
 		for _, line := range sec {
@@ -250,14 +252,20 @@ func InjectCustomDpiHostlist(content string) string {
 			if strings.HasPrefix(low, "--hostlist=lists/"+CustomDpiListName+".txt") {
 				alreadyHas = true
 			}
-			if lineIsTargetingFilter(t) {
-				hasTargeting = true
+			if strings.HasPrefix(low, "--hostlist=") || strings.HasPrefix(low, "--hostlist-domains=") {
+				hasHostTargeting = true
+			}
+			if strings.HasPrefix(low, "--ipset=") || strings.HasPrefix(low, "--ipset-ip=") {
+				hasIpset = true
+			}
+			if strings.HasPrefix(low, "--filter-udp=") {
+				isUDP = true
 			}
 			if strings.HasPrefix(low, "--lua-desync=") || strings.HasPrefix(low, "--dpi-desync=") {
 				hasDesync = true
 			}
 		}
-		if alreadyHas || !hasDesync || !hasTargeting {
+		if alreadyHas || !hasDesync || !hasHostTargeting || hasIpset || isUDP {
 			out = append(out, sec...)
 			continue
 		}

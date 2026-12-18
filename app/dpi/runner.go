@@ -1,6 +1,8 @@
 package dpi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -16,18 +18,42 @@ import (
 )
 
 type Runner struct {
-	mu         sync.Mutex
-	cmd        *exec.Cmd
-	lastLog    string
-	activeTool string
+	mu                sync.Mutex
+	cmd               *exec.Cmd
+	lastLog           string
+	activeTool        string
+	activeFingerprint string
+}
+
+func computeRunFingerprint(bin, dir string, args []string, profile models.DPIProfile) string {
+	h := sha256.New()
+	writePart := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	writePart(profile.Name)
+	writePart(profile.Tool)
+	writePart(bin)
+	writePart(dir)
+	for _, a := range args {
+		writePart(a)
+		if strings.HasPrefix(a, "@") {
+			p := strings.TrimPrefix(a, "@")
+			if p != "" && !filepath.IsAbs(p) && dir != "" {
+				p = filepath.Join(dir, p)
+			}
+			if data, err := os.ReadFile(p); err == nil {
+				_, _ = h.Write(data)
+			}
+			_, _ = h.Write([]byte{0})
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (r *Runner) Start(profile models.DPIProfile, cfg *models.AppConfig) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.cmd != nil && r.cmd.Process != nil {
-		return nil
-	}
 	var (
 		bin  string
 		dir  string
@@ -57,6 +83,20 @@ func (r *Runner) Start(profile models.DPIProfile, cfg *models.AppConfig) error {
 		for _, a := range profile.Args {
 			args = append(args, strings.ReplaceAll(a, "{config}", profile.ConfigPath))
 		}
+	}
+
+	fp := computeRunFingerprint(bin, dir, args, profile)
+	if r.cmd != nil && r.cmd.Process != nil {
+		if verifyProcessAlive(r.cmd.Process.Pid) && r.activeFingerprint == fp {
+			return nil
+		}
+		_ = r.cmd.Process.Kill()
+		_, _ = r.cmd.Process.Wait()
+		r.cmd = nil
+		r.activeTool = ""
+		r.activeFingerprint = ""
+		CleanupStrayProcesses()
+		time.Sleep(150 * time.Millisecond)
 	}
 
 	logFile, logPath, err := core.OpenLogFile("dpi")
@@ -92,6 +132,7 @@ func (r *Runner) Start(profile models.DPIProfile, cfg *models.AppConfig) error {
 	_, _ = fmt.Fprintf(logFile, "[%s] DPI успешно запущен (PID: %d)\n", time.Now().Format("2006-01-02 15:04:05"), cmd.Process.Pid)
 	r.cmd = cmd
 	r.activeTool = profile.Tool
+	r.activeFingerprint = fp
 	go r.reap(cmd)
 	return nil
 }
@@ -103,6 +144,7 @@ func (r *Runner) reap(cmd *exec.Cmd) {
 	if r.cmd == cmd {
 		r.cmd = nil
 		r.activeTool = ""
+		r.activeFingerprint = ""
 	}
 	r.mu.Unlock()
 
@@ -144,6 +186,7 @@ func (r *Runner) Stop() error {
 		r.cmd = nil
 	}
 	r.activeTool = ""
+	r.activeFingerprint = ""
 
 	CleanupStrayProcesses()
 	return nil
